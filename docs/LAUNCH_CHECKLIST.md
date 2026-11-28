@@ -1,6 +1,6 @@
 # Scriptly.ai — V1 launch checklist
 
-**Status: code-complete for V1, not yet production-ready.** The external integrations (OpenAI, your SMTP provider,
+**Status (2026-11-29): code-complete for V1, not deployed, not yet production-ready.** The external integrations (OpenAI, your SMTP provider,
 Razorpay, Cloudflare Turnstile) have only been exercised against local stand-ins and Cloudflare's test keys. Production
 readiness can be claimed once every row in [§5](#5-live-integration-sign-off) is signed off.
 
@@ -60,7 +60,7 @@ decisions.
 - [ ] MongoDB production cluster (replica set), least-privilege user, network allow-list
 - [ ] Backups enabled and **one restore tested**
 - [ ] `npm run db:seed` run against production (indexes + default packages); prices checked in `creditpackages`
-- [ ] Hosting: Vercel Pro, or a Node 20.9+ server behind a TLS proxy with a 120 s timeout for AI routes
+- [ ] Hosting: Vercel Pro (`vercel.json` is ready), or a Node 22 server behind a TLS proxy with a 120 s timeout for AI routes
 - [ ] All variables from [DEPLOYMENT.md §1](DEPLOYMENT.md#1-environment-variables) set for production; test keys only in staging
 - [ ] `NEXT_PUBLIC_SUPPORT_EMAIL` set **before** the production build
 - [ ] Staging environment with its own database, Razorpay test keys and a test-mode webhook
@@ -75,7 +75,7 @@ decisions.
 - [ ] Automatic capture enabled in Razorpay
 - [ ] Reverse proxy overwrites `X-Forwarded-For` / `X-Real-IP` (or you use Vercel)
 - [ ] `curl -sI https://<domain>/login` shows the CSP with a nonce, HSTS, `X-Frame-Options: DENY`, `nosniff`
-- [ ] `.env*` files with real values exist only on servers or in the host's settings, never in git
+- [x] `.env*` files with real values exist only on servers or in the host's settings, never in git. Checked 2026-11-29: no `.env` file in any commit, and no keys, tokens or credentialed connection strings in the history. Re-check before launch.
 
 ### D. Verification
 

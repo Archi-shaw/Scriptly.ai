@@ -165,7 +165,9 @@ lib/
 models/              Mongoose schemas
 middleware.ts        per-request CSP nonce; redirects signed-out visitors
 scripts/             seed, credit adjustment, SMTP test email, E2E runner
-tests/               unit, integration (MongoDB) and E2E suites + test-only mock servers
+tests/               unit, integration (MongoDB) and E2E suites + mock OpenAI/SMTP servers
+docker-compose.yml   local MongoDB for development
+vercel.json          Vercel build settings and function region
 docs/                API, database, deployment, live integration tests, launch checklist
 ```
 
@@ -173,24 +175,36 @@ docs/                API, database, deployment, live integration tests, launch c
 
 ### Prerequisites
 
-- Node.js **20.9+** (**22.12+** to run the tests) and npm
-- MongoDB 6+ (local `mongod`, Docker, or Atlas)
-- An OpenAI API key, to generate content
-- SMTP credentials (required in production; optional in development)
+- Node.js **22.x** (22.12 or newer) and npm. `.nvmrc` pins the version; run `nvm use`.
+- Docker with Compose v2 for the local MongoDB (or a MongoDB Atlas development database).
+- Nothing else. OpenAI, SMTP, Razorpay, Turnstile and Google credentials are all optional locally.
 
 ### Install and run
 
 ```bash
 git clone https://github.com/Archi-shaw/Scriptly.ai.git
 cd Scriptly.ai
-npm install
-cp .env.example .env.local     # then fill in the values below
+npm ci
+docker compose up -d           # MongoDB 8 (single-node replica set) on 127.0.0.1:27017
+cp .env.example .env.local     # set MONGODB_URI, NEXTAUTH_URL, NEXTAUTH_SECRET (see below)
 npm run db:seed                # indexes + default credit packages
 npm run dev                    # http://localhost:3000
 ```
 
+The minimum `.env.local`:
+
+```bash
+MONGODB_URI=mongodb://127.0.0.1:27017/scriptly?replicaSet=rs0
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=<output of: openssl rand -base64 32>
+```
+
 In development, if `SMTP_HOST` is unset, verification codes are printed to the dev-server console so you can sign up
-without an email provider. In production, codes are never logged.
+without an email provider (production never logs codes). Without `OPENAI_API_KEY`, generation is disabled with a clear
+message; `npm run mock:openai` provides a placeholder model for UI work. Purchases need Razorpay test keys.
+
+**[docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md)** is the full step-by-step Ubuntu guide: installing Node and
+Docker, every variable, stopping and restarting, running the test suites, and troubleshooting.
 
 ### Environment variables
 
@@ -222,18 +236,20 @@ Every variable is documented in [`.env.example`](.env.example) and, for producti
 | `npm run db:seed` | Create indexes and default credit packages (`-- --update` to overwrite prices) |
 | `npm run credits:grant -- <email> <amount> [reason]` | Ledgered admin credit adjustment |
 | `npm run email:test -- <email>` | Send a test email through the configured SMTP server |
+| `npm run mock:openai` | Placeholder OpenAI-compatible server for local UI work (port 4107) |
 
 ## Testing
 
 ```bash
 npm test                                                                    # unit tests
-TEST_MONGODB_URI="mongodb://127.0.0.1:27017/scriptly_test" npm test         # + integration (db name must contain "test")
-E2E_MONGODB_URI="mongodb://127.0.0.1:27017/scriptly_e2e" npm run test:e2e   # E2E (db name must contain "e2e"; it is dropped)
+TEST_MONGODB_URI="mongodb://127.0.0.1:27017/scriptly_test?replicaSet=rs0" npm test        # + integration ("test" in the db name)
+E2E_MONGODB_URI="mongodb://127.0.0.1:27017/scriptly_e2e?replicaSet=rs0" npm run test:e2e  # E2E ("e2e" in the db name; it is dropped)
 ```
 
 The E2E runner starts a mock OpenAI server and an SMTP sink, runs `next start`, and exercises the real HTTP API:
 signup and login with emailed codes, generation, credits, documents, ownership checks, CSP nonces, payments and
-refund webhooks. The mocks in `tests/mocks/` are used only by tests.
+refund webhooks. The mocks in `tests/mocks/` are never used in production; the OpenAI mock can also stand in for a key during local
+UI work (`npm run mock:openai`).
 
 | Suite | Result (latest run) |
 | --- | --- |
@@ -243,6 +259,10 @@ refund webhooks. The mocks in `tests/mocks/` are used only by tests.
 
 ## Deployment
 
+**Target platform: Vercel (Pro plan for commercial use) with MongoDB Atlas.** `vercel.json` pins the install and
+build commands and runs functions in Mumbai (`bom1`), next to an Atlas cluster in AWS `ap-south-1`. The app is not
+deployed yet. There is no public URL until the steps in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#8-hosting) are done.
+
 Start with [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), which configures MongoDB, OpenAI, SMTP, Razorpay, Turnstile and
 hosting (Vercel or your own Node server). Then run the live checks in
 [docs/INTEGRATION_TESTING.md](docs/INTEGRATION_TESTING.md) and sign off
@@ -251,14 +271,15 @@ hosting (Vercel or your own Node server). Then run the live checks in
 The essentials:
 
 - Run `npm run db:seed` against production before taking traffic. Its unique indexes make payments idempotent.
-- Set `NEXTAUTH_URL` to your HTTPS origin.
-- Put the app behind a proxy that sets `x-forwarded-for` / `x-real-ip`.
-- Allow 120 s for `/api/generate` and `/api/refine`.
+- Set `NEXTAUTH_URL` to your HTTPS origin, and `NEXT_PUBLIC_SUPPORT_EMAIL` before the build.
+- Put the app behind a proxy that sets `x-forwarded-for` / `x-real-ip` (Vercel does).
+- Allow 120 s for `/api/generate` and `/api/refine` (Vercel allows up to 300 s on every plan).
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
+| [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md) | Running the app on your own Ubuntu machine, step by step |
 | [docs/API.md](docs/API.md) | Every endpoint, its auth, payloads and error codes |
 | [docs/DATABASE.md](docs/DATABASE.md) | Collections, fields, indexes and invariants |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production configuration and hosting |
@@ -270,5 +291,6 @@ The essentials:
 ## Contributing
 
 1. Create a branch: `git checkout -b feature/your-feature`
-2. Make your change with tests, then run `npm run lint && npm run typecheck && npm test`
+2. Make your change with tests, then run `npm run lint && npm run typecheck && npm test` (see
+   [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md#9-run-the-checks) for the integration and E2E suites)
 3. Open a pull request

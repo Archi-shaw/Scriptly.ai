@@ -11,7 +11,7 @@ through **[LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md)**.
 
 | Service | Purpose | Required? |
 | --- | --- | --- |
-| Node.js host (Node **20.9+**, 22 LTS recommended) or Vercel **Pro** | Runs the app | Yes |
+| Vercel **Pro** (recommended), or a Node.js **22.x** host | Runs the app | Yes |
 | MongoDB (Atlas recommended) | All data | Yes |
 | OpenAI API (or an OpenAI-compatible endpoint) | Content generation | Yes (generation is disabled without it) |
 | SMTP provider + a domain you control | Verification and sign-in codes | Yes in production (signup and login are impossible without email) |
@@ -91,12 +91,16 @@ half-protected. **Never use Cloudflare's test keys in production**: the test sec
 
 ## 2. MongoDB
 
-1. **Create a cluster.** Atlas clusters are replica sets, so credit operations run in transactions. Choose a dedicated
-   tier for production so you get backups, in a region close to your app servers.
+1. **Create a cluster.** Atlas clusters are replica sets, so credit operations run in transactions. Choose a tier
+   with backups for production (the free M0 tier has none), in the same region as your app servers. With the
+   `vercel.json` in this repository that is **AWS Mumbai (`ap-south-1`)**, next to Vercel's `bom1` region. Use a
+   separate cluster, or at least a separate database and user, for staging.
 2. **Create a database user** with `readWrite` on the `scriptly` database only (Atlas → Database Access → custom
    privileges), and a long random password.
 3. **Network access.** Allow only your servers' egress IPs. Serverless hosts with changing IPs need either a static-egress
-   option or a wider allow-list. If you must allow `0.0.0.0/0`, the strong credentials and TLS are what protect you.
+   option or a wider allow-list. Vercel functions don't have fixed IPs on Hobby or Pro, so a Vercel deployment needs
+   `0.0.0.0/0`. The least-privilege user, a long random password and TLS (always on in Atlas) are then what protect you.
+   Add your own IP temporarily when you run the seed script from your machine.
 4. **Connection string** → `MONGODB_URI`. Include the database name (`/scriptly`).
 5. **Create indexes and default packages** (once now, and again after every release that adds indexes; this one adds
    `orders.providerPaymentId`):
@@ -107,6 +111,12 @@ half-protected. **Never use Cloudflare's test keys in production**: the test sec
 
    The unique indexes are part of correctness: they make payments, refunds and AI charges idempotent. Don't take traffic
    until this has run against the production database.
+
+   Before running it, check the target: the script prints `Connected to "<database>"` first, so press Ctrl+C if the name
+   is wrong. It uses Mongoose `syncIndexes()`, which also **drops indexes that aren't defined in `models/`**. On a
+   database used only by Scriptly.ai that's what you want; if you add indexes by hand (for example from Atlas
+   Performance Advisor), add them to the model too, or they'll be removed on the next seed. The script never deletes
+   documents. Without `--update` it never overwrites existing packages.
 6. **Backups.** Turn on continuous backups or scheduled snapshots and do one test restore before launch.
 
 Default package prices are in `lib/packages.ts` (INR). To change prices later, edit the `creditpackages` documents, or
@@ -186,14 +196,60 @@ Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Only Google accounts with a v
 All application state lives in MongoDB, so you can run several instances behind a load balancer. Every page is rendered
 per request so it can carry its CSP nonce (there are no statically cached pages).
 
-### Option A — Vercel
+### Option A — Vercel (recommended)
 
-- Use a **Pro** team: the Hobby plan is for non-commercial use.
-- Add the environment variables for **Production**. For **Preview** deployments, use test keys (Razorpay test mode,
-  a separate MongoDB database, Turnstile on a staging hostname).
-- `/api/generate` and `/api/refine` declare `maxDuration = 120`. That's within Vercel's limits with Fluid compute
-  (300 s default on every plan).
-- Vercel sets `x-forwarded-for` / `x-real-ip`, which the IP rate limits rely on.
+**Plan.** The Hobby plan is for non-commercial, personal use only, so selling credits needs a **Pro** team (billed per
+member per month). Both plans allow functions to run for up to 300 s with Fluid compute, which covers the 120 s
+`maxDuration` of `/api/generate` and `/api/refine`. A Hobby project is fine for a private staging deployment with
+Razorpay in test mode, but move to Pro before you take real payments.
+
+**What's in the repository.** `vercel.json` sets the framework, `npm ci` as the install command, `npm run build`, and the
+function region `bom1` (Mumbai). Change `regions` if your database lives elsewhere: every request makes several
+database round trips, so the function region should match the Atlas region. `package.json` pins Node **22.x**, which
+Vercel uses for the build and the functions. Middleware runs on the edge runtime; API routes run on Node.
+
+**First deployment (dashboard):**
+
+1. Sign in at https://vercel.com with GitHub, then **Add New → Project → Import** `Archi-shaw/Scriptly.ai`. Grant the
+   Vercel GitHub app access to that repository only.
+2. Framework preset **Next.js**. Leave the root directory, build and install commands as they are (they come from
+   `vercel.json`).
+3. Before the first deploy, open **Environment Variables** and add every variable from [§1](#1-environment-variables)
+   for the **Production** environment. Mark secrets as *Sensitive*. Set `NEXTAUTH_URL` to the final HTTPS origin, for
+   example `https://scriptly-ai.vercel.app` or your custom domain (no trailing slash).
+4. **Deploy.** When it finishes, open **Settings → Git** and confirm the **production branch** (normally `main`). Every
+   push to it redeploys production; other branches get preview deployments.
+5. **Domains.** Settings → Domains → add your domain and create the DNS records Vercel shows. HTTPS certificates are
+   issued automatically. Then update `NEXTAUTH_URL`, the Razorpay webhook URL, the Turnstile hostname and the Google
+   redirect URI to the new domain and **redeploy** (environment changes apply only to new deployments).
+6. Run `MONGODB_URI='<production uri>' npm run db:seed` from your machine (see [§2](#2-mongodb)), then the checks
+   under *After deploying* below.
+
+**The same with the CLI** (from the project folder, after `npm i -g vercel` or with `npx vercel`):
+
+```bash
+vercel login                       # opens the browser; uses your Vercel account
+vercel link                        # create or link the project
+vercel env add NEXTAUTH_SECRET production     # prompts for the value, so it stays out of shell history
+vercel deploy --prod               # build on Vercel and promote to production
+```
+
+**Preview deployments.** Previews must not use production data or keys. Either leave the **Preview** environment
+without variables (previews then show errors instead of touching any data) or give it its own staging database, Razorpay test
+keys and a Turnstile widget that lists the preview hostname. Vercel's *Deployment Protection* puts previews behind a
+Vercel login, which also blocks Razorpay webhooks. Test payments on a staging project whose production URL is public,
+or add a protection bypass for the webhook.
+
+**Client IPs.** Vercel overwrites `x-forwarded-for` and sets `x-real-ip` to the real client address, which the IP rate
+limits rely on. No extra configuration is needed.
+
+**Logs and monitoring.** Project → *Logs* shows function output (`[webhook:razorpay]`, `[ai:openai]` and so on). Add an
+uptime monitor for `/` and `/api/packages` (both return 200 when the app and database are healthy).
+
+**Rollback.** In *Deployments*, open the last good production deployment and choose **Instant Rollback** (or
+*Promote to Production*). It takes seconds and doesn't rebuild. Database changes in this codebase are additive, so the
+previous release runs against the current data. Environment variable changes need a redeploy, so roll those back by
+restoring the value and redeploying. Kill switches are in [LAUNCH_CHECKLIST.md §4](LAUNCH_CHECKLIST.md#4-launch-day-runbook).
 
 ### Option B — your own Node server (VM, Docker, Render, Railway, Fly…)
 
@@ -204,7 +260,10 @@ npm run start        # next start, default port 3000 (use -p to change)
 ```
 
 - Put it behind a reverse proxy that terminates TLS and **overwrites** `X-Forwarded-For`/`X-Real-IP` with the real client
-  address. Never pass through client-supplied values, or the IP rate limits can be bypassed.
+  address. Never pass through client-supplied values, or the IP rate limits can be bypassed. The app reads `X-Real-IP`
+  first, then the first `X-Forwarded-For` entry. Several managed platforms *append* to a client-supplied
+  `X-Forwarded-For` rather than replacing it, so on those, make sure `X-Real-IP` is set by the platform or your proxy.
+- Use Node 22 (`.nvmrc`), and set `NEXT_PUBLIC_SUPPORT_EMAIL` in the build environment.
 - Allow at least 120 s of proxy read timeout for `/api/generate` and `/api/refine`.
 - Run under a supervisor (systemd, Docker restart policy, pm2) and send stdout/stderr to your log store.
 

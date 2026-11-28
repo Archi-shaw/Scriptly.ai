@@ -1,6 +1,6 @@
-// Test-only OpenAI-compatible server used by the end-to-end suite.
-// It is never used by the application itself; the app talks to it only when
-// OPENAI_BASE_URL points here during `npm run test:e2e`.
+// OpenAI-compatible stand-in used by the end-to-end suite (`npm run test:e2e`) and,
+// optionally, for local development without an API key (`npm run mock:openai`).
+// The app talks to it only when OPENAI_BASE_URL points here; it returns placeholder text.
 import http from "node:http";
 
 const port = Number(process.env.MOCK_OPENAI_PORT ?? 4107);

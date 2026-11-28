@@ -100,8 +100,8 @@ Configuration: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · procedures: [docs/INT
 
 ## Known limitations / next steps
 
-- Visual checks of dropdown popovers in the in-app browser were limited because the browser pane was hidden (hidden panes
-  don't run animation frames). Their behavior is covered by the underlying Radix components and API-level tests.
+- Dropdown and popover animations have not been checked visually in every browser; their behavior comes from the
+  underlying Radix components and is covered by API-level tests.
 - No streaming of AI output yet (results appear when complete, with a progress state).
 - Admin UI for packages/users does not exist; use the database or `npm run credits:grant`. Refunds are issued in the
   Razorpay Dashboard and reconciled automatically.

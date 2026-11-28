@@ -16,6 +16,37 @@ in **[docs/INTEGRATION_TESTING.md](docs/INTEGRATION_TESTING.md)**, tracked in th
 
 ---
 
+## Deployment status (2026-11-29)
+
+**Not deployed.** There is no public URL yet. Hosting is prepared for Vercel (`vercel.json`, Node 22 pinned), but no
+Vercel project exists, and no production MongoDB, OpenAI, SMTP, Razorpay or Turnstile credentials have been configured.
+Those need the owner's accounts and, for Vercel Pro and an Atlas tier with backups, a billing decision. The steps are in
+[docs/DEPLOYMENT.md §8](docs/DEPLOYMENT.md#8-hosting).
+
+| Stage | Status |
+| --- | --- |
+| Successfully deployed | No |
+| Deployed, awaiting live integration verification | No |
+| Fully verified for production launch | No |
+
+Checks re-run on 2026-11-29 (Node 22.18.0, npm 10.9.3, MongoDB 8.0 single-node replica set, branch
+`deploy/vercel-production`):
+
+| Command | Result |
+| --- | --- |
+| `npm ci` | 565 packages, **0 vulnerabilities** |
+| `npm run lint` | pass, 0 warnings |
+| `npm run typecheck` | pass |
+| `npm test` with `TEST_MONGODB_URI` (replica set) | **111/111** (11 files) |
+| `npm run build` (clean `.next`) | pass; every page dynamic (ƒ), middleware 57.4 kB |
+| `npm run test:e2e` | **32/32** (production build, real HTTP, MongoDB, SMTP sink, mock AI) |
+| `npm audit` | 0 vulnerabilities |
+| Dev-mode smoke test (`npm run dev`, no SMTP, mock AI) | landing 200, `/api/packages` 200 from the seeded database, signup prints the code to the console |
+| Secret scan of the full git history and tracked files | no keys, tokens, connection strings with passwords, or `.env` files |
+
+Model check: `gpt-6-luna` is a current OpenAI model and accepts `reasoning_effort: none`, according to OpenAI's model
+documentation. Whether **your** OpenAI project has access to it is still unverified.
+
 ## Changes in the V1 preparation pass
 
 | Area | Change |
@@ -109,7 +140,8 @@ Honest list of what V1 does **not** include. See [LAUNCH_CHECKLIST.md §1–2](d
 - Word export is Word-compatible HTML (`.doc`); PDF uses the browser's print dialog.
 - Usage chart buckets by UTC day. Document search is a case-insensitive scan, not ranked full-text search.
 - Generation can take up to 120 s (`maxDuration`); your host must allow it.
-- Tests need Node 22.12+ (Vitest 5); the app needs Node 20.9+.
+- Node is pinned to 22.x (`package.json`, `.nvmrc`); tests need 22.12+ (Vitest 5). Node 22 leaves LTS in April 2027,
+  so plan the move to Node 24.
 
 ## 5. Remaining security risks
 
