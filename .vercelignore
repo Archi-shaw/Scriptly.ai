@@ -1,0 +1,7 @@
+# Never upload local build output, dependencies or environment files with `vercel deploy`.
+.next
+node_modules
+coverage
+*.tsbuildinfo
+.env*
+!.env.example
